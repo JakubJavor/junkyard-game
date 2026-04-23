@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>JUNKYARD.IO - PRO</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; font-family: 'Arial Black', sans-serif; }
+        #ui-layer { position: fixed; inset: 0; display: flex; justify-content: center; align-items: center; z-index: 100; background: rgba(0,0,0,0.85); }
+        .box { background: #1a1a1a; padding: 40px; border-radius: 25px; border: 4px solid #ff4757; text-align: center; color: white; width: 340px; }
+        input { width: 90%; padding: 14px; margin: 20px 0; border-radius: 10px; border: none; font-size: 18px; text-align: center; background: #333; color: white; outline: none; }
+        button { background: #ff4757; color: white; border: none; padding: 16px 40px; border-radius: 10px; font-size: 22px; cursor: pointer; width: 100%; font-weight: bold; }
+        #leaderboard { position: fixed; top: 15px; right: 15px; background: rgba(0,0,0,0.85); color: white; padding: 15px; border-radius: 12px; font-size: 13px; pointer-events: none; border-left: 5px solid #ff4757; min-width: 220px; }
+        .lb-row { display: flex; align-items: center; margin-bottom: 5px; justify-content: space-between; }
+        .lb-info { display: flex; align-items: center; overflow: hidden; }
+        .lb-flag { width: 22px; margin-right: 8px; flex-shrink: 0; }
+        .lb-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
+        #death-msg { display: none; color: #ff4757; margin-top: 20px; }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div class="box">
+            <h1 style="color:#ff4757; letter-spacing: 2px;">JUNKYARD</h1>
+            <input type="text" id="nameInput" placeholder="YOUR NAME" maxlength="10">
+            <button id="startBtn">JOIN ARENA</button>
+            <div id="death-msg">WRECKED BY <br><span id="killer" style="font-size:24px; color:white;"></span></div>
+        </div>
+    </div>
+
+    <div id="leaderboard">
+        <div style="color:#ff4757; font-weight:bold; margin-bottom:10px; text-transform: uppercase;">Top Players</div>
+        <div id="list"></div>
+    </div>
+
+<script>
+const socket = io();
+let isPlaying = false;
+
+document.getElementById('startBtn').onclick = () => {
+    const name = document.getElementById('nameInput').value || "Pilot";
+    const lang = navigator.language || "en-US";
+    socket.emit('joinGame', { name, lang });
+    document.getElementById('ui-layer').style.display = 'none';
+    isPlaying = true;
+};
+
+class JunkGame extends Phaser.Scene {
+    constructor() { super('JunkGame'); }
+
+    preload() {
+        let g = this.make.graphics({x:0, y:0, add:false});
+        g.fillStyle(0xff4757); g.fillRoundedRect(0, 0, 64, 64, 15);
+        g.fillStyle(0xffffff); g.fillRect(0, 0, 64, 12);
+        g.generateTexture('mag', 64, 64);
+        g.clear(); g.fillStyle(0x7f8c8d); g.fillCircle(10, 10, 10); g.generateTexture('j0', 20, 20);
+        g.clear(); g.fillStyle(0xe67e22); g.fillCircle(15, 15, 15); g.generateTexture('j1', 30, 30);
+        g.clear(); g.fillStyle(0xf1c40f); g.fillCircle(20, 20, 20); g.generateTexture('j2', 40, 40);
+        this.load.image('un', 'https://flagcdn.com/w40/un.png');
+    }
+
+    create() {
+        this.cameras.main.setBounds(0, 0, 4000, 4000);
+        this.add.grid(2000, 2000, 4000, 4000, 100, 100, 0x111111).setOutlineStyle(0x252525);
+        this.players = {};
+        this.junkGroup = this.add.group();
+
+        socket.on('gameState', (data) => {
+            if (!isPlaying) return;
+            
+            // Optimalizace šrotu
+            this.junkGroup.clear(true, true);
+            data.junk.forEach(j => {
+                this.junkGroup.add(this.add.image(j.x, j.y, 'j' + j.type));
+            });
+
+            let me = data.players[socket.id];
+
+            for (let id in data.players) {
+                let p = data.players[id];
+                if (!this.players[id]) {
+                    let container = this.add.container(p.x, p.y);
+                    
+                    // Prvky uložíme do objektu pro snadný přístup
+                    container.ring = this.add.graphics();
+                    container.bodyImg = this.add.image(0, 0, 'mag');
+                    
+                    let parts = p.name.split(' ');
+                    let code = parts[0];
+                    let nameTxt = parts.slice(1).join(' ') || parts[0];
+
+                    container.label = this.add.text(10, -65, nameTxt, { 
+                        fontSize: '20px', fontFamily: 'Arial Black', color: '#fff', 
+                        stroke: '#000', strokeThickness: 4 
+                    }).setOrigin(0.5);
+                    
+                    // Vlajka / Robot ikona
+                    if (code === "🤖") {
+                        container.icon = this.add.text(-container.label.width/2 - 15, -65, "🤖", {fontSize: '20px'}).setOrigin(0.5);
+                    } else {
+                        let fKey = 'flag_' + code.toLowerCase();
+                        if (!this.textures.exists(fKey)) {
+                            this.load.image(fKey, `https://flagcdn.com/w40/${code.toLowerCase()}.png`);
+                            this.load.once('complete', () => { 
+                                if(container.icon && container.icon.setTexture) container.icon.setTexture(fKey); 
+                            });
+                            this.load.start();
+                        }
+                        container.icon = this.add.image(-container.label.width/2 - 15, -65, this.textures.exists(fKey) ? fKey : 'un').setScale(0.5).setOrigin(0.5);
+                    }
+
+                    container.hpBar = this.add.rectangle(-30, -85, 60, 6, 0x2ecc71).setOrigin(0, 0.5);
+                    
+                    container.add([container.ring, container.bodyImg, container.label, container.icon, container.hpBar]);
+                    this.players[id] = container;
+                }
+                
+                let c = this.players[id];
+                c.x = Phaser.Math.Linear(c.x, p.x, 0.2);
+                c.y = Phaser.Math.Linear(c.y, p.y, 0.2);
+                c.setScale(p.size);
+                
+                // Kroužek nebezpečí
+                c.ring.clear();
+                if (me && id !== socket.id) {
+                    let color = (me.score > p.score * 1.15) ? 0x00ff00 : (p.score > me.score * 1.15 ? 0xff0000 : 0x666666);
+                    c.ring.lineStyle(5, color, 0.6).strokeCircle(0, 0, 45);
+                }
+                
+                c.hpBar.width = (p.hp / 100) * 60;
+                if (id === socket.id) this.cameras.main.startFollow(c, true, 0.1, 0.1);
+            }
+
+            // Odstranění neaktivních hráčů
+            for(let id in this.players) { 
+                if(!data.players[id]) { 
+                    this.players[id].destroy(); 
+                    delete this.players[id]; 
+                } 
+            }
+            
+            // Leaderboard Update
+            document.getElementById('list').innerHTML = data.leaderboard.map((e, i) => {
+                let parts = e.name.split(' ');
+                let code = parts[0];
+                let name = parts.slice(1).join(' ') || parts[0];
+                let flagUrl = code === "🤖" ? "🤖" : `<img src="https://flagcdn.com/w20/${code.toLowerCase()}.png" style="width:18px; border-radius:2px;">`;
+                return `<div class="lb-row"><div class="lb-info"><b>#${i+1}</b>&nbsp;<span class="lb-flag">${flagUrl}</span><span class="lb-name">${name}</span></div> <b>${e.score}</b></div>`;
+            }).join('');
+        });
+
+        socket.on('died', (d) => {
+            isPlaying = false;
+            document.getElementById('killer').innerText = d.killer;
+            document.getElementById('death-msg').style.display = 'block';
+            document.getElementById('ui-layer').style.display = 'flex';
+        });
+    }
+
+    update() {
+        if (!isPlaying) return;
+        let p = this.input.activePointer;
+        socket.emit('move', { x: p.worldX, y: p.worldY });
+    }
+}
+
+new Phaser.Game({
+    type: Phaser.AUTO, width: window.innerWidth, height: window.innerHeight,
+    scene: JunkGame, backgroundColor: '#000',
+    scale: { mode: Phaser.Scale.RESIZE, autoCenter: Phaser.Scale.CENTER_BOTH }
+});
+</script>
+</body>
+</html>
